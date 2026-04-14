@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>横版走马灯视频生成器 (含背景图)</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #121212;
+            color: #ffffff;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 20px;
+            margin: 0;
+        }
+        .container {
+            background-color: #1e1e1e;
+            padding: 30px;
+            border-radius: 12px;
+            box-shadow: 0 8px 16px rgba(0,0,0,0.5);
+            width: 100%;
+            max-width: 800px; /* 加宽以适应横版UI */
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+        h1 {
+            text-align: center;
+            margin-top: 0;
+            color: #4CAF50;
+        }
+        textarea {
+            width: 100%;
+            height: 120px;
+            background-color: #2d2d2d;
+            color: #fff;
+            border: 1px solid #444;
+            border-radius: 8px;
+            padding: 10px;
+            font-size: 16px;
+            resize: vertical;
+            box-sizing: border-box;
+        }
+        .controls {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+        .control-group {
+            display: flex;
+            flex-direction: column;
+            flex: 1;
+            min-width: 120px;
+        }
+        label {
+            font-size: 14px;
+            margin-bottom: 5px;
+            color: #aaa;
+        }
+        input[type="number"], input[type="color"], input[type="file"] {
+            background-color: #2d2d2d;
+            color: #fff;
+            border: 1px solid #444;
+            border-radius: 6px;
+            padding: 8px;
+            font-size: 14px;
+        }
+        input[type="file"] {
+            padding: 5px;
+        }
+        button {
+            background-color: #4CAF50;
+            color: white;
+            border: none;
+            padding: 12px;
+            font-size: 16px;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: background 0.3s;
+            font-weight: bold;
+            margin-top: 10px;
+        }
+        button:hover {
+            background-color: #45a049;
+        }
+        button:disabled {
+            background-color: #555;
+            cursor: not-allowed;
+        }
+        .preview-area {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            margin-top: 20px;
+            gap: 15px;
+            width: 100%;
+        }
+        /* 横版画布 1280x720 */
+        canvas {
+            display: none; 
+            background-color: black;
+        }
+        video {
+            width: 100%;
+            border-radius: 8px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+            display: none;
+        }
+        #downloadBtn {
+            display: none;
+            background-color: #2196F3;
+            width: 100%;
+        }
+        #downloadBtn:hover {
+            background-color: #1976D2;
+        }
+        .status {
+            text-align: center;
+            color: #ff9800;
+            font-size: 14px;
+            height: 20px;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>横版走马灯视频生成器</h1>
+    
+    <textarea id="textInput" placeholder="在此输入文字...">
+在这个快节奏的时代，
+感谢你停下脚步，
+静静看完这段文字。
+岁月静好，愿你每天充满阳光。
+（横版视频模式）</textarea>
+
+    <div class="controls">
+        <div class="control-group">
+            <label>上传背景图 (可选)</label>
+            <input type="file" id="bgInput" accept="image/*">
+        </div>
+        <div class="control-group">
+            <label>字体大小 (px)</label>
+            <input type="number" id="fontSize" value="50" min="20" max="150">
+        </div>
+        <div class="control-group">
+            <label>滚动速度</label>
+            <input type="number" id="speed" value="3" min="1" max="15">
+        </div>
+        <div class="control-group">
+            <label>文字颜色</label>
+            <input type="color" id="textColor" value="#ffffff">
+        </div>
+    </div>
+
+    <button id="generateBtn">生成视频</button>
+    <div class="status" id="statusText"></div>
+
+    <div class="preview-area">
+        <!-- Canvas 分辨率设置为 1280x720 (16:9 横屏格式) -->
+        <canvas id="canvas" width="1280" height="720"></canvas>
+        <video id="videoPlayer" controls></video>
+        <button id="downloadBtn">下载视频</button>
+    </div>
+</div>
+
+<script>
+    const textInput = document.getElementById('textInput');
+    const bgInput = document.getElementById('bgInput');
+    const generateBtn = document.getElementById('generateBtn');
+    const downloadBtn = document.getElementById('downloadBtn');
+    const videoPlayer = document.getElementById('videoPlayer');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const statusText = document.getElementById('statusText');
+
+    let mediaRecorder;
+    let recordedChunks = [];
+    let animationId;
+    let bgImage = null;
+
+    // 处理背景图片上传
+    bgInput.addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        if (file) {
+            const img = new Image();
+            img.onload = () => {
+                bgImage = img;
+            };
+            img.src = URL.createObjectURL(file);
+        } else {
+            bgImage = null;
+        }
+    });
+
+    // 处理文字自动换行
+    function getLines(ctx, text, maxWidth) {
+        let words = text.split('');
+        let lines = [];
+        let currentLine = words[0] || '';
+
+        for (let i = 1; i < words.length; i++) {
+            let word = words[i];
+            if (word === '\n') {
+                lines.push(currentLine);
+                currentLine = '';
+                continue;
+            }
+            let width = ctx.measureText(currentLine + word).width;
+            if (width < maxWidth) {
+                currentLine += word;
+            } else {
+                lines.push(currentLine);
+                currentLine = word;
+            }
+        }
+        if (currentLine) lines.push(currentLine);
+        return lines;
+    }
+
+    // 智能检测最高兼容与高压缩的视频格式
+    function getBestMimeType() {
+        const types = [
+            'video/mp4;codecs=avc1.42E01E', // 尝试标准 H.264 (MP4)
+            'video/mp4',
+            'video/webm;codecs=vp9',        // 尝试 VP9 (高压缩率)
+            'video/webm;codecs=vp8',
+            'video/webm'
+        ];
+        for (let type of types) {
+            if (MediaRecorder.isTypeSupported(type)) {
+                return type;
+            }
+        }
+        return '';
+    }
+
+    generateBtn.addEventListener('click', () => {
+        const text = textInput.value.trim();
+        if (!text) return alert("请输入文字！");
+
+        const fontSize = parseInt(document.getElementById('fontSize').value);
+        const speed = parseInt(document.getElementById('speed').value);
+        const textColor = document.getElementById('textColor').value;
+        
+        const lineHeight = fontSize * 1.6;
+        const padding = 100; // 横版左右边距可以大一点
+
+        ctx.font = `bold ${fontSize}px "Segoe UI", sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+
+        const lines = getLines(ctx, text, canvas.width - padding * 2);
+        const totalTextHeight = lines.length * lineHeight;
+        let currentY = canvas.height; 
+
+        // 确定录制格式
+        const mimeType = getBestMimeType();
+        const extension = mimeType.includes('mp4') ? 'mp4' : 'webm';
+        
+        const stream = canvas.captureStream(60); // 提升至 60 帧，使得滚动更丝滑
+        mediaRecorder = new MediaRecorder(stream, { 
+            mimeType: mimeType,
+            videoBitsPerSecond: 5000000 // 5 Mbps 保证高清画质
+        });
+        recordedChunks = [];
+
+        mediaRecorder.ondataavailable = function(e) {
+            if (e.data.size > 0) recordedChunks.push(e.data);
+        };
+
+        mediaRecorder.onstop = function() {
+            const blob = new Blob(recordedChunks, { type: mimeType });
+            const url = URL.createObjectURL(blob);
+            
+            videoPlayer.src = url;
+            videoPlayer.style.display = 'block';
+            
+            downloadBtn.style.display = 'block';
+            downloadBtn.innerText = `下载视频 (.${extension})`;
+            downloadBtn.onclick = () => {
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `走马灯视频_${new Date().getTime()}.${extension}`;
+                a.click();
+            };
+
+            generateBtn.disabled = false;
+            generateBtn.innerText = "生成视频";
+            statusText.innerText = "生成完成！可点击播放或下载。";
+        };
+
+        generateBtn.disabled = true;
+        generateBtn.innerText = "正在录制中...";
+        statusText.innerText = "请稍候，视频正在后台实时渲染...";
+        videoPlayer.style.display = 'none';
+        downloadBtn.style.display = 'none';
+
+        mediaRecorder.start();
+
+        function drawFrame() {
+            // 1. 绘制背景
+            if (bgImage) {
+                // 实现 object-fit: cover 效果
+                const canvasRatio = canvas.width / canvas.height;
+                const imgRatio = bgImage.width / bgImage.height;
+                let drawWidth, drawHeight, offsetX, offsetY;
+
+                if (canvasRatio > imgRatio) {
+                    drawWidth = canvas.width;
+                    drawHeight = bgImage.height * (canvas.width / bgImage.width);
+                    offsetX = 0;
+                    offsetY = (canvas.height - drawHeight) / 2;
+                } else {
+                    drawHeight = canvas.height;
+                    drawWidth = bgImage.width * (canvas.height / bgImage.height);
+                    offsetX = (canvas.width - drawWidth) / 2;
+                    offsetY = 0;
+                }
+                ctx.drawImage(bgImage, offsetX, offsetY, drawWidth, drawHeight);
+                
+                // 添加半透明黑色遮罩，确保文字可读性
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+            } else {
+                ctx.fillStyle = '#000000';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+            }
+
+            // 2. 绘制文字
+            ctx.fillStyle = textColor;
+            // 重新设置一次字体，防止被前面操作覆盖
+            ctx.font = `bold ${fontSize}px "Segoe UI", sans-serif`;
+            for (let i = 0; i < lines.length; i++) {
+                let y = currentY + (i * lineHeight);
+                if (y > -lineHeight && y < canvas.height) {
+                    ctx.fillText(lines[i], canvas.width / 2, y);
+                }
+            }
+
+            currentY -= speed;
+
+            // 判断结束条件
+            if (currentY + totalTextHeight < 0) {
+                mediaRecorder.stop();
+                cancelAnimationFrame(animationId);
+            } else {
+                animationId = requestAnimationFrame(drawFrame);
+            }
+        }
+
+        drawFrame();
+    });
+</script>
+
+</body>
+</html>
